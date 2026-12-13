@@ -3,6 +3,20 @@ mod technique;
 
 pub use technique::Technique;
 
+use std::sync::{Mutex, PoisonError};
+
+/// Runs one call into VMAware while holding a process-wide lock.
+///
+/// VMAware is not thread-safe: its result caches and scan state are plain
+/// globals with no synchronisation, so two threads scanning at once race on
+/// them (on Windows this crashes with an access violation). Every function
+/// here is safe to call from any thread, so each FFI call is serialised.
+fn vm<T>(call: impl FnOnce() -> T) -> T {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    call()
+}
+
 /// Aggregated result from a full vmaware scan.
 #[derive(Debug, Clone)]
 pub struct VmInfo {
@@ -27,7 +41,7 @@ pub struct VmInfo {
 
 /// Returns `true` if a virtual machine is detected using all default techniques.
 pub fn detect() -> bool {
-    ffi::vm_detect()
+    vm(ffi::vm_detect)
 }
 
 fn none_if_unknown(value: String) -> Option<String> {
@@ -42,22 +56,22 @@ fn none_if_unknown(value: String) -> Option<String> {
 
 /// Returns the most likely VM brand string (e.g. `"VirtualBox"`, `"VMware"`).
 pub fn brand() -> Option<String> {
-    none_if_unknown(ffi::vm_brand())
+    none_if_unknown(vm(ffi::vm_brand))
 }
 
 /// Returns a human-readable VM type string (e.g. `"Hypervisor (type 2)"`, `"Container"`).
 pub fn vm_type() -> Option<String> {
-    none_if_unknown(ffi::vm_type_str())
+    none_if_unknown(vm(ffi::vm_type_str))
 }
 
 /// Returns a 0–100 certainty percentage for VM detection.
 pub fn percentage() -> u8 {
-    ffi::vm_percentage()
+    vm(ffi::vm_percentage)
 }
 
 /// Returns a plain-English conclusion string (e.g. `"Running inside a VirtualBox"`).
 pub fn conclusion() -> String {
-    ffi::vm_conclusion()
+    vm(ffi::vm_conclusion)
 }
 
 /// Deprecated: upstream `VM::is_hardened()` is deprecated (scheduled for removal
@@ -68,12 +82,12 @@ pub fn conclusion() -> String {
     note = "upstream VMAware deprecated `VM::is_hardened()` (scheduled for removal post-2.8.1, use `detect()` instead) and it always returns false"
 )]
 pub fn is_hardened() -> bool {
-    ffi::vm_is_hardened()
+    vm(ffi::vm_is_hardened)
 }
 
 /// Returns how many individual techniques fired a positive result.
 pub fn detected_count() -> u8 {
-    ffi::vm_detected_count()
+    vm(ffi::vm_detected_count)
 }
 
 /// Runs a single technique and returns its result.
@@ -81,7 +95,7 @@ pub fn detected_count() -> u8 {
 /// vmaware caches technique results internally, so calling this after [`query`] or
 /// [`detect`] is free.
 pub fn check(technique: Technique) -> bool {
-    ffi::vm_check(technique as u8)
+    vm(|| ffi::vm_check(technique as u8))
 }
 
 /// Runs all default techniques and returns the full aggregated result.
@@ -99,7 +113,7 @@ pub fn check(technique: Technique) -> bool {
 /// ```
 #[allow(deprecated)]
 pub fn query() -> VmInfo {
-    let detected_techniques = ffi::vm_detected_techniques()
+    let detected_techniques = vm(ffi::vm_detected_techniques)
         .iter()
         .copied()
         .map(|f| {
@@ -116,7 +130,7 @@ pub fn query() -> VmInfo {
         is_hardened: is_hardened(),
         percentage: percentage(),
         detected_count: detected_count(),
-        technique_count: ffi::vm_technique_count(),
+        technique_count: vm(ffi::vm_technique_count),
         detected_techniques,
     }
 }

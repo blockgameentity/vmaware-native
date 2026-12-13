@@ -155,11 +155,61 @@ mod tests {
     }
 
     #[test]
-    fn check_cross_platform_techniques() {
-        let _ = check(Technique::HypervisorBit);
-        let _ = check(Technique::Vmid);
-        let _ = check(Technique::CpuBrand);
-        let _ = check(Technique::Timer);
+    fn none_if_unknown_filters_placeholders() {
+        assert_eq!(none_if_unknown(String::new()), None);
+        assert_eq!(none_if_unknown("  \t".into()), None);
+        assert_eq!(none_if_unknown("Unknown".into()), None);
+        assert_eq!(none_if_unknown(" UNKNOWN \n".into()), None);
+        assert_eq!(
+            none_if_unknown("  VirtualBox \n".into()),
+            Some("VirtualBox".to_owned())
+        );
+    }
+
+    #[test]
+    fn detect_agrees_with_percentage_and_conclusion() {
+        // Upstream: detect() is true exactly when the score reaches the threshold,
+        // which is also the only case where percentage() reports 100 and the
+        // (non-dynamic) conclusion says "Running inside ...".
+        let is_vm = detect();
+        assert_eq!(is_vm, percentage() == 100);
+
+        let conclusion = conclusion();
+        if is_vm {
+            assert!(conclusion.starts_with("Running inside"), "{conclusion}");
+        } else {
+            assert_eq!(conclusion, "Running on bare metal");
+        }
+    }
+
+    #[test]
+    fn no_detections_means_no_vm_evidence() {
+        if detected_count() == 0 {
+            assert_eq!(percentage(), 0);
+            assert_eq!(brand(), None);
+            assert_eq!(vm_type(), None);
+        }
+    }
+
+    #[test]
+    fn check_agrees_with_query() {
+        // Every technique is enabled by default, so `check` must report exactly
+        // the techniques that `query` lists as detected.
+        let detected = query().detected_techniques;
+        for technique in Technique::ALL.iter().copied() {
+            assert_eq!(
+                check(technique),
+                detected.contains(&technique),
+                "{technique:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn is_hardened_is_always_false() {
+        assert!(!is_hardened());
+        assert!(!query().is_hardened);
     }
 
     #[test]
